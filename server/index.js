@@ -32,5 +32,28 @@ app.get("/api/say", async (req, res) => {
   }
 });
 
+app.use(express.static("public"));
+
+app.post("/api/transcribe", express.raw({ type: "audio/*", limit: "5mb" }), async (req, res) => {
+  try {
+    const form = new FormData();
+    form.append("file", new Blob([req.body], { type: "audio/webm" }), "speech.webm");
+    form.append("model", "saaras:v3");
+    form.append("mode", "codemix");
+    form.append("language_code", "hi-IN");  
+    const r = await fetch("https://api.sarvam.ai/speech-to-text", {
+      method: "POST",
+      headers: { "api-subscription-key": process.env.SARVAM_API_KEY },
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await r.json();
+    res.status(r.ok ? 200 : 502).json(data);
+  } catch (err) {
+    console.error(err);
+    res.status(502).json({ error: "Speech-to-text unreachable" });
+  }
+});
+
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => console.log(`http://localhost:${PORT}`));

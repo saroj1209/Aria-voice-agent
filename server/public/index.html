@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<button id="btn">Record</button>
+<pre id="out"></pre>
+<script>
+  let rec;
+  btn.onclick = async () => {
+    if (rec?.state === "recording") return rec.stop();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks = [];
+      rec = new MediaRecorder(stream);
+      rec.ondataavailable = e => chunks.push(e.data);
+      rec.onstop = async () => {
+        new Audio(URL.createObjectURL(new Blob(chunks, { type: "audio/webm" }))).play();
+        stream.getTracks().forEach(t => t.stop());
+        btn.textContent = "Record";
+        out.textContent = "Transcribing...";
+        const start = performance.now();
+        const r = await fetch("/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "audio/webm" },
+          body: new Blob(chunks, { type: "audio/webm" })
+        });
+        const data = await r.json();
+        out.textContent = JSON.stringify(data, null, 2) +
+          `\n${Math.round(performance.now() - start)} ms`;
+      };
+      rec.start();
+      btn.textContent = "Stop";
+    } catch (e) {
+      out.textContent = "Microphone error: " + e.message;
+    }
+  };
+</script>
