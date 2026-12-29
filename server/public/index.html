@@ -1,11 +1,16 @@
 <!doctype html>
 <meta charset="utf-8">
-<button id="btn">Record</button>
+<button id="btn">Start Call</button> <b id="state">Idle</b>
 <pre id="out" style="white-space: pre-wrap"></pre>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.29/dist/bundle.min.js"></script>
 <script>
-  let rec;
-  const history = [];
-  const callId = crypto.randomUUID();
+  let mic, audio, timer, history, callId, turn = 0, live = false, lang = "en-IN";
+  let queue = Promise.resolve();
+
+  const show = s => state.textContent = s;
+  const log = t => out.textContent += t + "\n";
+  const hush = () => { clearTimeout(timer); audio?.pause(); };
 
   const post = async (url, type, body) => {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": type }, body });
@@ -14,43 +19,91 @@
     return data;
   };
 
-  btn.onclick = async () => {
-    if (rec?.state === "recording") return rec.stop();
+  function speak(text, done) {
+    hush();
+    show("Speaking");
+    audio = new Audio("/api/say?text=" + encodeURIComponent(text));
+    audio.onended = done || listen;
+    audio.onerror = () => { log("Voice failed"); listen(); };
+    audio.play().catch(() => {});
+  }
+
+  function listen(checked = false) {
+    if (!live) return;
+    show("Listening");
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const text = checked === true
+        ? (lang === "hi-IN" ? "मैं call end कर रही हूँ। धन्यवाद!" : "I'll end the call now. Thank you!")
+        : (lang === "hi-IN" ? "क्या आप line पर हैं?" : "Are you still there?");
+      history.push({ role: "assistant", content: text });
+      log("Aria: " + text);
+      speak(text, checked === true ? end : () => listen(true));
+    }, 8000);
+  }
+
+  async function handle(samples, mine) {
+    if (!live) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const chunks = [];
-      rec = new MediaRecorder(stream);
-      rec.ondataavailable = e => chunks.push(e.data);
-      rec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop());
-        btn.textContent = "Record";
-        out.textContent = "Thinking...";
-        try {
-          const start = performance.now();
-          const data = await post("/api/transcribe", "audio/webm",
-            new Blob(chunks, { type: "audio/webm" }));
-          const t1 = performance.now();
-          if (!data.transcript) return out.textContent = "I didn't catch that. Please try again.";
-
-          history.push({ role: "user", content: data.transcript });
-          const { reply } = await post("/api/chat", "application/json",
-            JSON.stringify({ messages: history, callId }));
-          const t2 = performance.now();
-
-          history.push({ role: "assistant", content: reply });
-          out.textContent = history.map(m => m.role + ": " + m.content).join("\n");
-          const audio = new Audio("/api/say?text=" + encodeURIComponent(reply));
-          audio.onplaying = () => out.textContent +=
-            `\nSTT ${Math.round(t1 - start)} | LLM ${Math.round(t2 - t1)} | TTS ${Math.round(performance.now() - t2)} ms`;
-          await audio.play();
-        } catch (e) {
-          out.textContent = "Error: " + e.message;
-        }
-      };
-      rec.start();
-      btn.textContent = "Stop";
+      const start = performance.now();
+      const wav = vad.utils.encodeWAV(samples, 1, 16000, 1, 16);
+      const data = await post("/api/transcribe", "audio/wav", new Blob([wav], { type: "audio/wav" }));
+      if (!data.transcript) return listen();
+      lang = data.language_code;
+      history.push({ role: "user", content: data.transcript });
+      log("You: " + data.transcript);
+      const { reply } = await post("/api/chat", "application/json",
+        JSON.stringify({ messages: history, callId }));
+      history.push({ role: "assistant", content: reply });
+      if (!live || mine !== turn) return;
+      log("Aria: " + reply);
+      speak(reply);
+      audio.onplaying = () => log(`(${Math.round(performance.now() - start)} ms)`);
     } catch (e) {
-      out.textContent = "Microphone error: " + e.message;
+      log("Error: " + e.message);
+      listen();
     }
+  }
+
+  function end() {
+    live = false;
+    hush();
+    mic?.destroy();
+    mic = null;
+    btn.textContent = "Start Call";
+    show("Idle");
+  }
+
+  btn.onclick = async () => {
+    if (live) return end();
+    btn.disabled = true;
+    show("Starting...");
+    try {
+      mic = await vad.MicVAD.new({
+        onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/",
+        baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.29/dist/",
+        onSpeechStart: () => clearTimeout(timer),
+        onSpeechRealStart: () => { turn++; hush(); show("Listening"); },
+        onVADMisfire: () => { if (audio?.paused !== false) listen(); },
+        onSpeechEnd: samples => {
+          const mine = turn;
+          show("Thinking");
+          queue = queue.then(() => handle(samples, mine));
+        },
+      });
+      await mic.start();
+      live = true;
+      history = [];
+      callId = crypto.randomUUID();
+      out.textContent = "";
+      btn.textContent = "End Call";
+      const hello = "Hi, I'm Aria from Aura Skincare. How can I help you?";
+      history.push({ role: "assistant", content: hello });
+      log("Aria: " + hello);
+      speak(hello);
+    } catch (e) {
+      show("Microphone error: " + e.message);
+    }
+    btn.disabled = false;
   };
 </script>

@@ -42,8 +42,7 @@ app.post("/api/transcribe", express.raw({ type: "audio/*", limit: "5mb" }), asyn
   try {
     const transcribe = async language => {
       const form = new FormData();
-      form.append("file", new Blob([req.body], { type: "audio/webm" }), "speech.webm");
-      form.append("model", "saaras:v3");
+      form.append("file", new Blob([req.body], { type: "audio/wav" }), "speech.wav");      form.append("model", "saaras:v3");
       form.append("mode", "codemix");
       form.append("language_code", language);
       const r = await fetch("https://api.sarvam.ai/speech-to-text", {
@@ -110,8 +109,7 @@ app.post("/api/chat", express.json(), async (req, res) => {
       if (!r.ok) return res.status(502).json({ error: data });
 
       const { content, tool_calls } = data.choices[0].message;
-      if (!tool_calls) return res.json({ reply: content, used });
-
+      if (!tool_calls) return res.json({ reply: content.replace(/[*_#`]/g, ""), used });
       chat.push({ role: "assistant", content: content || "", tool_calls });
       for (const call of tool_calls) {
         let result;
