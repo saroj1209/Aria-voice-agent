@@ -1,6 +1,8 @@
 const express = require("express");
 const app = express();
 const { Readable } = require("stream");
+const tools = require("./tools");
+const sessions = new Map();
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
@@ -38,24 +40,32 @@ app.use(express.static("public"));
 
 app.post("/api/transcribe", express.raw({ type: "audio/*", limit: "5mb" }), async (req, res) => {
   try {
-    const form = new FormData();
-    form.append("file", new Blob([req.body], { type: "audio/webm" }), "speech.webm");
-    form.append("model", "saaras:v3");
-    form.append("mode", "codemix");
-    form.append("language_code", "hi-IN");  
-    const r = await fetch("https://api.sarvam.ai/speech-to-text", {
-      method: "POST",
-      headers: { "api-subscription-key": process.env.SARVAM_API_KEY },
-      body: form,
-      signal: AbortSignal.timeout(15000),
-    });
-    const data = await r.json();
-    res.status(r.ok ? 200 : 502).json(data);
+    const transcribe = async language => {
+      const form = new FormData();
+      form.append("file", new Blob([req.body], { type: "audio/webm" }), "speech.webm");
+      form.append("model", "saaras:v3");
+      form.append("mode", "codemix");
+      form.append("language_code", language);
+      const r = await fetch("https://api.sarvam.ai/speech-to-text", {
+        method: "POST",
+        headers: { "api-subscription-key": process.env.SARVAM_API_KEY },
+        body: form,
+        signal: AbortSignal.timeout(15000),
+      });
+      return { ok: r.ok, data: await r.json() };
+    };
+
+    let result = await transcribe("unknown");
+    if (result.ok && !["en-IN", "hi-IN"].includes(result.data.language_code)) {
+      result = await transcribe("hi-IN");
+    }
+    res.status(result.ok ? 200 : 502).json(result.data);
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: "Speech-to-text unreachable" });
   }
 });
+
 
 const SYSTEM = `You are Aria, a warm female support agent for Aura Skincare.
 Reply in the customer's language (English, Hindi or Hinglish). Write Hindi words in Devanagari and English words in Latin script.
@@ -69,26 +79,53 @@ Policies:
 - COD up to Rs 2500, cash or UPI.
 - No medical advice; suggest a doctor. Mention no offers.
 If the policies do not cover it, say you don't have that information and offer a human.
-You cannot look up or cancel orders yet; never invent order details.`;
+For order questions, ask for order ID and last 4 phone digits, then use the tools. Never invent order details.
+Never say an order is cancelled unless cancel_order returned success. If it returns needs_confirmation, ask the customer to confirm. Never promise emails or messages.`;
 
 app.post("/api/chat", express.json(), async (req, res) => {
+  const { messages, callId } = req.body;
+  if (!sessions.has(callId)) sessions.set(callId, { verified: new Set() });
+  const session = sessions.get(callId);
+  session.turn = messages.filter(m => m.role === "user").length;
+
+  const chat = [{ role: "system", content: SYSTEM }, ...messages];
+  const used = [];
   try {
-    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "openai/gpt-oss-120b",
-        reasoning_effort: "low",
-        messages: [{ role: "system", content: SYSTEM }, ...req.body.messages],
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-    const data = await r.json();
-    if (!r.ok) return res.status(502).json({ error: data });
-    res.json({ reply: data.choices[0].message.content });
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "openai/gpt-oss-120b",
+          reasoning_effort: "low",
+          messages: chat,
+          tools: tools.definitions,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await r.json();
+      if (!r.ok) return res.status(502).json({ error: data });
+
+      const { content, tool_calls } = data.choices[0].message;
+      if (!tool_calls) return res.json({ reply: content, used });
+
+      chat.push({ role: "assistant", content: content || "", tool_calls });
+      for (const call of tool_calls) {
+        let result;
+        try {
+          result = tools.run[call.function.name](JSON.parse(call.function.arguments), session);
+        } catch {
+          result = { error: "Invalid tool request" };
+        }
+        used.push({ name: call.function.name, result });
+        console.log(call.function.name, call.function.arguments, result);
+        chat.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+      }
+    }
+    res.status(502).json({ error: "Too many tool calls" });
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: "LLM unreachable" });
