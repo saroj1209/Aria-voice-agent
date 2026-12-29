@@ -4,6 +4,7 @@
 <pre id="out"></pre>
 <script>
   let rec;
+  const history = [];
   btn.onclick = async () => {
     if (rec?.state === "recording") return rec.stop();
     try {
@@ -12,7 +13,6 @@
       rec = new MediaRecorder(stream);
       rec.ondataavailable = e => chunks.push(e.data);
       rec.onstop = async () => {
-        new Audio(URL.createObjectURL(new Blob(chunks, { type: "audio/webm" }))).play();
         stream.getTracks().forEach(t => t.stop());
         btn.textContent = "Record";
         out.textContent = "Transcribing...";
@@ -23,8 +23,23 @@
           body: new Blob(chunks, { type: "audio/webm" })
         });
         const data = await r.json();
-        out.textContent = JSON.stringify(data, null, 2) +
-          `\n${Math.round(performance.now() - start)} ms`;
+        const t1 = performance.now();
+
+        if (!data.transcript) return out.textContent = "Sunai nahi diya, phir try karo.";
+        history.push({ role: "user", content: data.transcript });
+        const c = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history })
+        });
+        const { reply, error } = await c.json();
+        const t2 = performance.now();
+        if (!reply) return out.textContent = "Error: " + JSON.stringify(error);
+        history.push({ role: "assistant", content: reply });
+        out.textContent = history.map(m => m.role + ": " + m.content).join("\n");
+        const audio = new Audio("/api/say?text=" + encodeURIComponent(reply));
+        audio.onplaying = () => out.textContent += `\nSTT ${Math.round(t1 - start)} | LLM ${Math.round(t2 - t1)} | TTS ${Math.round(performance.now() - t2)} ms`;
+        audio.play();
       };
       rec.start();
       btn.textContent = "Stop";
