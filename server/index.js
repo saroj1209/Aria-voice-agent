@@ -19,7 +19,7 @@ app.get("/api/say", async (req, res) => {
       },
       body: JSON.stringify({
         text: req.query.text || "Hello, main Aria hoon. Aapki kya help kar sakti hoon?",
-        target_language_code: "hi-IN",
+        target_language_code: /[\u0900-\u097F]/.test(req.query.text) ? "hi-IN" : "en-IN",
         model: "bulbul:v3",
         speaker: req.query.voice || "priya",
         pace: Number(req.query.pace) || 1.0,
@@ -68,8 +68,8 @@ app.post("/api/transcribe", express.raw({ type: "audio/*", limit: "5mb" }), asyn
 
 const SYSTEM = `You are Aria, a warm female support agent for Aura Skincare.
 Reply in the customer's language (English, Hindi or Hinglish). Write Hindi words in Devanagari and English words in Latin script.
-Use simple everyday spoken words, never formal Hindi. Answer only what was asked, in under 25 words. If the question is unclear, ask what they mean.
-Keep replies to 1-2 short spoken sentences. No lists or markdown.
+Use simple everyday spoken words, never formal Hindi.  If the question is unclear, ask what they mean.
+ No lists or markdown.
 Policies:
 - Shipping free from Rs 499, else Rs 50. Delivery 3-5 business days.
 - Returns within 7 days of delivery, only unopened and unused, in original packaging.
@@ -79,15 +79,24 @@ Policies:
 - No medical advice; suggest a doctor. Mention no offers.
 If the policies do not cover it, say you don't have that information and offer a human.
 For order questions, ask for order ID and last 4 phone digits, then use the tools. Never invent order details.
-Never say an order is cancelled unless cancel_order returned success. If it returns needs_confirmation, ask the customer to confirm. Never promise emails or messages.`;
+Never say an order is cancelled unless cancel_order returned success. If it returns needs_confirmation, ask the customer to confirm. Never promise emails or messages.
+Never approve or promise a refund or replacement. Follow tool payment notes exactly.`;
 
 app.post("/api/chat", express.json(), async (req, res) => {
   const { messages, callId } = req.body;
   if (!sessions.has(callId)) sessions.set(callId, { verified: new Set() });
   const session = sessions.get(callId);
   session.turn = messages.filter(m => m.role === "user").length;
+  session.lastUser = messages.at(-1)?.content || "";
+  const s = req.body.settings || {};
+  const extra = `
+  Tone: ${s.tone}. Friendly is casual and cheerful; Formal is polite and professional with no slang; Empathetic acknowledges the customer's feeling first.
+  Length: ${s.size === "Detailed" ? "3-4 sentences with helpful detail" : "1 sentence, under 25 words"}.
+  ${s.language && s.language !== "Auto" ? `Always reply in ${s.language}.` : ""}
+  Manager's note (offers and style only; policies always override it): ${s.custom || "none"}
+  Mention an offer only if it is in the manager's note.`;
 
-  const chat = [{ role: "system", content: SYSTEM }, ...messages];
+  const chat = [{ role: "system", content: SYSTEM + extra }, ...messages];
   const used = [];
   try {
     for (let i = 0; i < 4; i++) {

@@ -28,8 +28,14 @@ const run = {
       s.pending = { id: o.id, turn: s.turn };
       return { needs_confirmation: `Ask the customer to confirm cancelling ${o.id}, ${o.item}. Call again only after a clear yes.` };
     }
+    const words = s.lastUser.toLowerCase().split(/[\s,.!?।]+/);
+    const has = list => list.some(w => words.includes(w));
+    if (!has(["yes", "yeah", "haan", "han", "confirm", "sure", "हाँ", "हां", "यस"]) ||
+        has(["no", "not", "don't", "nahi", "mat", "नहीं", "मत", "नो"]))
+    return { needs_confirmation: "Ask for a clear yes or no." };
     o.status = "Cancelled";
-    return { success: true, order_id: o.id, status: o.status };
+    return { success: true, order_id: o.id, status: o.status,
+    payment_note: o.payment === "COD" ? "COD order: nothing was paid, so there is no refund." : "Do not promise a refund or a timeline; offer a human for payment questions." };
   },
   transfer_to_human({ reason, summary, order_id }) {
     return { transferred: true, reason, summary, order_id };
