@@ -12,6 +12,9 @@
   <button id="reset">Reset settings</button>
 </div>
 <pre id="out" style="white-space: pre-wrap"></pre>
+<h3>Call history</h3>
+<div id="list"></div>
+<pre id="detail" style="white-space: pre-wrap"></pre>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.29/dist/bundle.min.js"></script>
 <script>
@@ -33,7 +36,33 @@
     el("preview").onclick = () => new Audio(sayUrl("Hi, I am Aria. How can I help you?")).play();
 
   const show = s => state.textContent = s;
-  const log = t => out.textContent += t + "\n";
+  let lines = [];
+  const log = t => {
+  out.textContent += t + "\n";
+  if (/^(You|Aria):/.test(t)) lines.push(`[${new Date().toLocaleTimeString()}] ${t}`);
+  };
+  const calls = () => { try { return JSON.parse(localStorage.getItem("calls")) || []; } catch { return []; } };
+  function render() {
+  list.replaceChildren(...calls().map(c => {
+    const b = document.createElement("button");
+    b.textContent = c.record.call_id;
+    b.onclick = () => detail.textContent = c.transcript.join("\n") + "\n\n" + JSON.stringify(c.record, null, 2);
+    return b;
+  }));
+  }
+  render();
+
+  async function save() {
+  const body = JSON.stringify({ callId, messages: history, settings: settings() });
+  const transcript = [...lines];
+  let record;
+  try { record = await post("/api/record", "application/json", body); }
+  catch { record = { error: "Record could not be created" }; }
+  const all = calls();
+  record = { call_id: "CALL-" + String(all.length + 1).padStart(4, "0"), ...record };
+  localStorage.setItem("calls", JSON.stringify([...all, { transcript, record }]));
+  render();
+}
   const hush = () => { clearTimeout(timer); audio?.pause(); };
 
   const post = async (url, type, body) => {
@@ -90,6 +119,7 @@
   }
 
   function end() {
+    if (live) save();
     live = false;
     hush();
     mic?.destroy();
@@ -120,6 +150,7 @@
       history = [];
       callId = crypto.randomUUID();
       out.textContent = "";
+      lines = [];
       btn.textContent = "End Call";
       const hello = "Hi, I'm Aria from Aura Skincare. How can I help you?";
       history.push({ role: "assistant", content: hello });

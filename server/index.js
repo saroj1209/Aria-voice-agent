@@ -128,6 +128,7 @@ app.post("/api/chat", express.json(), async (req, res) => {
           result = { error: "Invalid tool request" };
         }
         used.push({ name: call.function.name, result });
+        (session.log ||= []).push({ name: call.function.name, args: call.function.arguments, result });
         console.log(call.function.name, call.function.arguments, result);
         chat.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       }
@@ -136,6 +137,43 @@ app.post("/api/chat", express.json(), async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: "LLM unreachable" });
+  }
+});
+
+app.post("/api/record", express.json(), async (req, res) => {
+  try {
+    const { callId, messages, settings } = req.body;
+    const s = sessions.get(callId) || { verified: new Set() };
+    const log = s.log || [];
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        reasoning_effort: "low",
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: `Return JSON with keys customer_intent (ORDER_STATUS, CANCEL_ORDER, RETURN_REFUND, DAMAGED_ITEM, POLICY_QUESTION or OTHER), resolution_status (RESOLVED or UNRESOLVED), language (English, Hindi or Hinglish), customer_sentiment (POSITIVE, NEUTRAL or NEGATIVE), call_summary.
+Call: ${JSON.stringify(messages)}
+Tool results: ${JSON.stringify(log)}` }],
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await r.json();
+    if (!r.ok) return res.status(502).json({ error: data });
+    const ai = JSON.parse(data.choices[0].message.content);
+    const handoff = log.some(t => t.name === "transfer_to_human");
+    res.json({
+      ...ai,
+      resolution_status: handoff ? "HANDED_OFF" : ai.resolution_status,
+      order_id: [...s.verified].at(-1) || null,
+      customer_verified: s.verified.size > 0,
+      tools_used: [...new Set(log.map(t => t.name))],
+      handed_off_to_human: handoff,
+      voice_settings: { speed: Number(settings.speed), tone: settings.tone, reply_length: settings.size },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(502).json({ error: "Could not create record" });
   }
 });
 
