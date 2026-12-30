@@ -102,20 +102,7 @@ app.post("/api/chat", express.json(), async (req, res) => {
   const used = [];
   try {
     for (let i = 0; i < 4; i++) {
-      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "openai/gpt-oss-120b",
-          reasoning_effort: "low",
-          messages: chat,
-          tools: tools.definitions,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
+      const r = await groq({ reasoning_effort: "low", messages: chat, tools: tools.definitions });
       const data = await r.json();
       if (!r.ok) return res.status(502).json({ error: data });
 
@@ -147,19 +134,7 @@ app.post("/api/record", express.json(), async (req, res) => {
     const { callId, messages, settings } = req.body;
     const s = sessions.get(callId) || { verified: new Set() };
     const log = s.log || [];
-    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "openai/gpt-oss-120b",
-        reasoning_effort: "low",
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: `Return JSON with keys customer_intent (ORDER_STATUS, CANCEL_ORDER, RETURN_REFUND, DAMAGED_ITEM, POLICY_QUESTION or OTHER), resolution_status (RESOLVED or UNRESOLVED), language (English, Hindi or Hinglish), customer_sentiment (POSITIVE, NEUTRAL or NEGATIVE), call_summary.
-Call: ${JSON.stringify(messages)}
-Tool results: ${JSON.stringify(log)}` }],
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
+    const r = await groq({ reasoning_effort: "low", messages: chat, tools: tools.definitions });
     const data = await r.json();
     if (!r.ok) return res.status(502).json({ error: data });
     const ai = JSON.parse(data.choices[0].message.content);
@@ -181,6 +156,21 @@ Tool results: ${JSON.stringify(log)}` }],
 
 app.get("/api/orders", (req, res) => res.json(tools.list()));
 app.post("/api/reset", (req, res) => { tools.reset(); sessions.clear(); res.json(tools.list()); });
+
+async function groq(body) {
+  let r;
+  for (const model of ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]) {
+    r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, model }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.status !== 429) break;
+    console.log("Rate limited:", model);
+  }
+  return r;
+}
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => console.log(`http://localhost:${PORT}`));
