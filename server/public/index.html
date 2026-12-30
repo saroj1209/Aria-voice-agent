@@ -12,8 +12,7 @@
 <div>
   Speed <input id="speed" type="range" min="0.7" max="1.3" step="0.1" value="1"> <span id="val">1</span>x
   <select id="tone"><option>Friendly</option><option>Formal</option><option>Empathetic</option></select>
-  <select id="voice"><option>priya</option><option>ishita</option></select>
-  <button id="preview">Preview</button>
+  <select id="voice"><option>ishita</option><option>priya</option></select>  <button id="preview">Preview</button>
   <select id="language"><option>Auto</option><option>English</option><option>Hindi</option><option>Hinglish</option></select>
   <select id="size"><option>Short</option><option>Detailed</option></select><br>
   <textarea id="custom" rows="2" cols="60" placeholder="Custom instructions"></textarea>
@@ -24,6 +23,8 @@
 <h3>Test orders</h3>
 <button id="resetData">Reset demo data</button>
 <table id="orders"></table>
+<h3>Manager dashboard</h3>
+<div id="dash"></div>
 <h3>Call history</h3>
 <div id="list"></div>
 <pre id="detail" style="white-space: pre-wrap"></pre>
@@ -54,7 +55,20 @@
   if (/^(You|Aria):/.test(t)) lines.push(`[${new Date().toLocaleTimeString()}] ${t}`);
   };
   const calls = () => { try { return JSON.parse(localStorage.getItem("calls")) || []; } catch { return []; } };
+  function dashboard() {
+  const records = calls().map(c => c.record);
+  const resolved = records.filter(r => r.resolution_status === "RESOLVED").length;
+  const reasons = {};
+  records.forEach(r => {
+    if (r.customer_intent) reasons[r.customer_intent] = (reasons[r.customer_intent] || 0) + 1;
+  });
+  const top = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([name, n]) => `${name} (${n})`).join(", ");
+  const follow = records.filter(r => r.resolution_status !== "RESOLVED").map(r => r.call_id).join(", ");
+  el("dash").textContent = `Calls: ${records.length} | Resolved: ${records.length ? Math.round(resolved * 100 / records.length) : 0}% | Top reasons: ${top || "none"} | Needs follow-up: ${follow || "none"}`;
+}
   function render() {
+  dashboard();
   list.replaceChildren(...calls().map(c => {
     const b = document.createElement("button");
     b.textContent = c.record.call_id;
