@@ -177,5 +177,8 @@ Tool results: ${JSON.stringify(log)}` }],
   }
 });
 
+app.get("/api/orders", (req, res) => res.json(tools.list()));
+app.post("/api/reset", (req, res) => { tools.reset(); sessions.clear(); res.json(tools.list()); });
+
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => console.log(`http://localhost:${PORT}`));

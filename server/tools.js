@@ -53,4 +53,4 @@ const definitions = [
   tool("transfer_to_human", "For damaged items, human requests, or questions outside policy", { reason: str, summary: str, order_id: str }, ["reason", "summary"]),
 ];
 
-module.exports = { run, definitions, reset: () => (orders = fresh()) };
+module.exports = { run, definitions, list: () => orders, reset: () => (orders = fresh()) };
