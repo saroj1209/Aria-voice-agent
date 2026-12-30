@@ -130,20 +130,22 @@ function showActions(used = []) {
       const start = performance.now();
       const wav = vad.utils.encodeWAV(samples, 1, 16000, 1, 16);
       const data = await post("/api/transcribe", "audio/wav", new Blob([wav], { type: "audio/wav" }));
+      const t1 = performance.now();
       if (!data.transcript) return listen();
       lang = data.language_code;
       history.push({ role: "user", content: data.transcript });
       log("You: " + data.transcript);
-      const { reply, used }  = await post("/api/chat", "application/json",
+      const { reply, used }  = await post("/api/chat", "application/json",   
         JSON.stringify({ messages: history, callId, settings: settings() }));
+        const t2 = performance.now();
       showActions(used);
       history.push({ role: "assistant", content: reply });
       if (!live || mine !== turn) return;
       log("Aria: " + reply);
       speak(reply);
-      audio.onplaying = () => log(`(${Math.round(performance.now() - start)} ms)`);
-    } catch (e) {
-      log("Error: " + e.message);
+      audio.onplaying = () => log(`(STT ${Math.round(t1 - start)} | LLM ${Math.round(t2 - t1)} | TTS ${Math.round(performance.now() - t2)} ms)`);    } catch (e) {
+      console.error(e);
+      log("Error: Something went wrong. Please say that again.");
       listen();
     }
   }
@@ -166,6 +168,7 @@ function showActions(used = []) {
       mic = await vad.MicVAD.new({
         onnxWASMBasePath: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/",
         baseAssetPath: "https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.29/dist/",
+        redemptionMs: 700,
         onSpeechStart: () => clearTimeout(timer),
         onSpeechRealStart: () => { turn++; hush(); show("Listening"); },
         onVADMisfire: () => { if (audio?.paused !== false) listen(); },

@@ -37,8 +37,8 @@ const run = {
     return { success: true, order_id: o.id, status: o.status,
     payment_note: o.payment === "COD" ? "COD order: nothing was paid, so there is no refund." : "Do not promise a refund or a timeline; offer a human for payment questions." };
   },
-  transfer_to_human({ reason, summary, order_id }) {
-    return { transferred: true, reason, summary, order_id };
+  transfer_to_human({ reason, summary, order_id }, s) {
+  return { transferred: true, reason, summary, order_id: order_id || [...s.verified].at(-1) || null };
   },
 };
 
@@ -50,7 +50,7 @@ const str = { type: "string" };
 const definitions = [
   tool("get_order_details", "Look up an order after the customer gives both values", { order_id: str, phone_last4: str }, ["order_id", "phone_last4"]),
   tool("cancel_order", "Cancel a verified order", { order_id: str }, ["order_id"]),
-  tool("transfer_to_human", "For damaged items, human requests, or questions outside policy", { reason: str, summary: str, order_id: str }, ["reason", "summary"]),
-];
+  tool("transfer_to_human", "Only for damaged items, a request for a human, or a support question the policies do not cover. Never for off-topic requests.",
+  { reason: str, summary: str, order_id: { type: ["string", "null"] } }, ["reason", "summary"]),];
 
 module.exports = { run, definitions, list: () => orders, reset: () => (orders = fresh()) };

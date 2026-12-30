@@ -45,12 +45,14 @@ app.post("/api/transcribe", express.raw({ type: "audio/*", limit: "5mb" }), asyn
       form.append("file", new Blob([req.body], { type: "audio/wav" }), "speech.wav");      form.append("model", "saaras:v3");
       form.append("mode", "codemix");
       form.append("language_code", language);
+      const t = Date.now();
       const r = await fetch("https://api.sarvam.ai/speech-to-text", {
         method: "POST",
         headers: { "api-subscription-key": process.env.SARVAM_API_KEY },
         body: form,
         signal: AbortSignal.timeout(15000),
       });
+      console.log("STT", language, Date.now() - t, "ms", r.status, req.body.length, "bytes");
       return { ok: r.ok, data: await r.json() };
     };
 
